@@ -806,7 +806,7 @@
       ],
       "doc_first_line": "Reference :class:`MetaLearner` using :class:`sklearn.linear_model.LogisticRegression`.",
       "kind": "class",
-      "signature": "(C: 'float' = 1.0, fit_intercept: 'bool' = True, class_weight: 'str | dict[Any, float] | None' = 'balanced', penalty: \"Literal['l1', 'l2', 'elasticnet'] | None\" = 'l2', solver: 'str' = 'lbfgs', max_iter: 'int' = 1000, rng: 'RNGLike | SeedLike | None' = None) -> None"
+      "signature": "(C: 'float' = 1.0, fit_intercept: 'bool' = True, class_weight: 'str | dict[Any, float] | None' = 'balanced', penalty: \"Literal['l1', 'l2', 'elasticnet'] | None\" = 'l2', solver: 'str' = 'lbfgs', max_iter: 'int' = 1000, rng: 'RNGLike | SeedLike | None' = None, *, l1_ratio: 'float | None' = None) -> None"
     },
     "MANIFEST_SCHEMA_VERSION": {
       "doc_first_line": "str(object='') -> str",
