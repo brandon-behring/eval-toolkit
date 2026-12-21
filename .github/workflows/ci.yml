@@ -37,7 +37,7 @@ jobs:
         # (fresh resolution, weekly). #117.
         run: |
           uv venv --python ${{ matrix.python-version }} .venv
-          uv sync --extra dev
+          uv sync --locked --extra dev
 
       - name: Lint (ruff)
         run: uv run python -m ruff check src tests scripts
