@@ -1025,6 +1025,9 @@ def plot_lift_ci(
         zorder=3,
     )
 
+    # Keep the outer estimates and interval caps inside the plotting area
+    # even when the active style sets zero margins.
+    axes.set_ylim(-0.5, len(keys) - 0.5)
     axes.set_yticks(y_positions)
     axes.set_yticklabels(keys)
     axes.set_xlabel(xlabel)
@@ -1315,7 +1318,7 @@ def plot_slice_metric_heatmap(
     fig, axes = _resolve_axes(ax, figsize)
 
     masked = np.ma.masked_invalid(grid_arr)
-    im = axes.imshow(masked, cmap=cmap, aspect="auto")
+    im = axes.imshow(masked, cmap=cmap, aspect="auto", interpolation="nearest")
     fig.colorbar(im, ax=axes, label=metric_name)
 
     axes.set_xticks(np.arange(n_cols))

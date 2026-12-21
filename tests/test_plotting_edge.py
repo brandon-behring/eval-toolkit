@@ -270,7 +270,8 @@ def test_lift_ci_with_zero_line_and_title() -> None:
         zero_line=True,
         title="Lift over baseline",
     )
-    assert fig is not None
+    lower, upper = fig.axes[0].get_ylim()
+    assert lower < 0 and upper > 1
 
 
 @pytest.mark.unit
@@ -493,6 +494,10 @@ def test_plot_slice_metric_heatmap_no_annotate_uses_ax() -> None:
         ax=ax,
     )
     assert out is fig
+    # A missing value must leave only its own cell blank.
+    image = ax.images[0]
+    assert image.get_interpolation() == "nearest"
+    np.testing.assert_array_equal(np.ma.getmaskarray(image.get_array()), np.isnan(grid))
 
 
 # ---------------------------------------------------------------------------
