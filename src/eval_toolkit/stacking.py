@@ -172,6 +172,9 @@ class LogisticStacker:
         Seed for the underlying ``LogisticRegression``. Default ``None``.
         Set for deterministic fitting when the solver involves randomness
         (e.g. ``"saga"``).
+    l1_ratio : float, optional
+        L1 share of the elastic-net penalty, from 0 to 1. Required for
+        ``penalty="elasticnet"`` and otherwise unused.
 
     Attributes
     ----------
@@ -251,6 +254,7 @@ class LogisticStacker:
     solver: str = "lbfgs"
     max_iter: int = 1000
     rng: RNGLike | SeedLike | None = None
+    l1_ratio: float | None = field(default=None, kw_only=True)
 
     # Fitted state — populated on fit(); excluded from constructor + repr.
     _model: LogisticRegression | None = field(default=None, init=False, repr=False)
@@ -311,14 +315,13 @@ class LogisticStacker:
             sklearn_seed = int(np.random.default_rng(self.rng).integers(0, 2**31 - 1))
 
         model = LogisticRegression(
-            C=self.C,
             fit_intercept=self.fit_intercept,
             class_weight=self.class_weight,
-            penalty=self.penalty,
             solver=self.solver,
             max_iter=self.max_iter,
             random_state=sklearn_seed,
         )
+        model.set_params(**self._regularization(model.get_params()))
         model.fit(sm, yarr)
         self._model = model
         self._fitted = True
@@ -358,6 +361,30 @@ class LogisticStacker:
         sm = np.asarray(score_matrix, dtype=float)
         _validate_predict_inputs(sm, expected_n_features=self.coef_.shape[0])
         return np.asarray(model.predict_proba(sm))
+
+    def _regularization(self, defaults: dict[str, Any]) -> dict[str, Any]:
+        """Translate the stacker's public penalty and C to sklearn's estimator API."""
+        if not self.C > 0:
+            raise ValueError("C must be positive")
+        if self.penalty not in ("l1", "l2", "elasticnet", None):
+            raise ValueError(f"Unknown penalty: {self.penalty!r}")
+        if self.penalty == "elasticnet" and self.l1_ratio is None:
+            raise ValueError("penalty='elasticnet' requires an explicit l1_ratio")
+
+        # Before 1.8 sklearn requires the named penalty. From 1.8 it infers
+        # the penalty from l1_ratio and the regularization strength.
+        if defaults.get("l1_ratio") is None:
+            return {
+                "C": self.C,
+                "penalty": self.penalty,
+                "l1_ratio": self.l1_ratio if self.penalty == "elasticnet" else None,
+            }
+        ratio = self.l1_ratio if self.penalty == "elasticnet" else float(self.penalty == "l1")
+        strength = np.inf if self.penalty is None else self.C
+        # sklearn 1.10 removed penalty and introduced alpha = 1 / C.
+        if "alpha" in defaults:
+            return {"alpha": 1.0 / strength, "l1_ratio": ratio}
+        return {"C": strength, "l1_ratio": ratio}
 
     def _require_model(self) -> LogisticRegression:
         """Return the fitted model; raise if :meth:`fit` has not been called.
