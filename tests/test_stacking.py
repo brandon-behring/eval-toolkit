@@ -12,8 +12,6 @@ Coverage:
 
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -170,6 +168,44 @@ def test_l1_penalty_can_drive_weights_to_zero(perfect_detector_data) -> None:
         f"signal column |coef|={abs(stacker.coef_[0]):.3f} should exceed "
         f"noise column |coef|={abs(stacker.coef_[1]):.3f} under L1+small-C"
     )
+
+
+def test_regularization_mapping_across_sklearn_apis() -> None:
+    stacker = LogisticStacker(C=4, penalty="l1")
+    assert stacker._regularization({"l1_ratio": None}) == {
+        "C": 4,
+        "penalty": "l1",
+        "l1_ratio": None,
+    }
+    assert stacker._regularization({"l1_ratio": 0}) == {"C": 4, "l1_ratio": 1}
+    assert stacker._regularization({"l1_ratio": 0, "alpha": 1}) == {
+        "alpha": 0.25,
+        "l1_ratio": 1,
+    }
+
+
+def test_no_penalty_ignores_regularization_strength(three_detector_data) -> None:
+    scores, y = three_detector_data
+    a = LogisticStacker(penalty=None, C=0.01, rng=0).fit(scores, y)
+    b = LogisticStacker(penalty=None, C=10, rng=0).fit(scores, y)
+    np.testing.assert_allclose(a.coef_, b.coef_)
+
+
+def test_elasticnet_requires_explicit_mix(three_detector_data) -> None:
+    scores, y = three_detector_data
+    with pytest.raises(ValueError, match="l1_ratio"):
+        LogisticStacker(penalty="elasticnet", solver="saga").fit(scores, y)
+    stacker = LogisticStacker(penalty="elasticnet", solver="saga", l1_ratio=0.4, rng=0)
+    stacker.fit(scores, y)
+    assert stacker._require_model().l1_ratio == 0.4
+
+
+def test_invalid_regularization_rejected(three_detector_data) -> None:
+    scores, y = three_detector_data
+    with pytest.raises(ValueError, match="C must be positive"):
+        LogisticStacker(C=0).fit(scores, y)
+    with pytest.raises(ValueError, match="Unknown penalty"):
+        LogisticStacker(penalty="unknown").fit(scores, y)
 
 
 def test_signal_ordering(three_detector_data) -> None:
@@ -330,26 +366,21 @@ def test_property_stronger_signal_yields_better_separation(
     Property: as `signal` grows (single detector aligned with labels), the
     spread between mean-positive-class proba and mean-negative-class proba
     should grow. The stacker should reflect this.
-
-    Suppress sklearn FutureWarning about `penalty=` kwarg (sklearn 1.8+).
-    Public API is stable; the warning is from our internal sklearn call.
     """
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=FutureWarning)
-        rng = np.random.default_rng(seed)
-        y = rng.binomial(1, 0.4, size=n).astype(int)
-        scores = (y * signal + rng.normal(0, 0.15, n)).reshape(-1, 1)
-        stacker = LogisticStacker(rng=seed).fit(scores, y)
-        proba = stacker.predict_proba(scores)[:, 1]
+    rng = np.random.default_rng(seed)
+    y = rng.binomial(1, 0.4, size=n).astype(int)
+    scores = (y * signal + rng.normal(0, 0.15, n)).reshape(-1, 1)
+    stacker = LogisticStacker(rng=seed).fit(scores, y)
+    proba = stacker.predict_proba(scores)[:, 1]
 
-        mean_pos = float(proba[y == 1].mean()) if (y == 1).any() else 0.0
-        mean_neg = float(proba[y == 0].mean()) if (y == 0).any() else 0.0
-        # When signal exists, the stacker should learn positive correlation.
-        # Threshold lenient — only check directionality.
-        assert mean_pos >= mean_neg, (
-            f"signal={signal:.2f}, seed={seed}: mean_pos={mean_pos:.3f} "
-            f"should be >= mean_neg={mean_neg:.3f}"
-        )
+    mean_pos = float(proba[y == 1].mean()) if (y == 1).any() else 0.0
+    mean_neg = float(proba[y == 0].mean()) if (y == 0).any() else 0.0
+    # When signal exists, the stacker should learn positive correlation.
+    # Threshold lenient — only check directionality.
+    assert mean_pos >= mean_neg, (
+        f"signal={signal:.2f}, seed={seed}: mean_pos={mean_pos:.3f} "
+        f"should be >= mean_neg={mean_neg:.3f}"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
