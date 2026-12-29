@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the mix could not be given, and `penalty="elasticnet"` could silently fit
   plain L2. It now raises a `ValueError` when `l1_ratio` is missing.
 
+### Fixed
+
+- `reliability_curve` now counts scores on bin boundaries in the same bin as
+  scikit-learn when weighting calibration errors. `reliability_diagram_data`
+  keeps the correct interval and count after empty bins ([#129](https://github.com/brandon-behring/eval-toolkit/issues/129)).
+
 ## [1.12.0] — 2026-06-12 — eda SPEC-7 vocabulary + STYLE letter-compliance batch (#100, #103)
 
 ### Changed ([#103](https://github.com/brandon-behring/eval-toolkit/issues/103))

@@ -20,6 +20,7 @@ from eval_toolkit.calibration import (
     fit_temperature_oracle,
     maximum_calibration_error,
     reliability_curve,
+    reliability_diagram_data,
 )
 
 
@@ -52,6 +53,55 @@ def test_reliability_curve_schema(well_separated: tuple[np.ndarray, np.ndarray])
     assert len(out["bin_edges"]) == 11  # n_bins + 1
     assert 0.0 <= out["ece_equal_width"] <= 1.0
     assert 0.0 <= out["ece_equal_mass"] <= 1.0
+
+
+@pytest.mark.unit
+def test_reliability_curve_weights_scores_on_inner_edges() -> None:
+    y = np.array([0, 1, 0])
+    scores = np.array([0.0, 0.5, 0.75])
+    curve = reliability_curve(y, scores, n_bins=2, strategy="uniform")
+
+    # Both strategies split at 0.5, which belongs to the lower bin.
+    assert curve["n_per_bin"] == [2, 1]
+    assert curve["prob_pred"] == [0.25, 0.75]
+    assert curve["prob_true"] == [0.5, 0.0]
+    assert curve["ece_equal_width"] == pytest.approx(5 / 12)
+    assert curve["ece_equal_mass"] == pytest.approx(5 / 12)
+
+
+@pytest.mark.unit
+def test_reliability_curve_weights_bins_when_all_low_scores_are_on_edge() -> None:
+    y = np.array([1, 0, 0])
+    scores = np.array([0.5, 0.75, 0.75])
+    curve = reliability_curve(y, scores, n_bins=2, strategy="uniform")
+
+    assert curve["ece_equal_width"] == pytest.approx((0.5 + 2 * 0.75) / 3)
+    assert curve["n_per_bin"] == [1, 2]
+
+
+@pytest.mark.unit
+def test_reliability_diagram_keeps_edges_after_empty_bins() -> None:
+    rows = reliability_diagram_data(
+        np.array([0, 1]), np.array([0.1, 0.9]), n_bins=4, strategy="uniform"
+    )
+
+    assert [(row["bin_lower"], row["bin_upper"], row["n"]) for row in rows] == [
+        (0.0, 0.25, 1),
+        (0.75, 1.0, 1),
+    ]
+    assert [row["mean_pred"] for row in rows] == [0.1, 0.9]
+
+
+@pytest.mark.unit
+def test_reliability_curve_with_repeated_quantile_edges() -> None:
+    y = np.array([1, 0, 1, 0, 0])
+    scores = np.array([0.0, 0.5, 0.5, 0.5, 1.0])
+    curve = reliability_curve(y, scores, n_bins=4, strategy="quantile")
+
+    assert curve["n_per_bin"] == [4, 0, 0, 1]
+    assert curve["ece_equal_mass"] == pytest.approx((4 * 0.125 + 1) / 5)
+    rows = reliability_diagram_data(y, scores, n_bins=4, strategy="quantile")
+    assert [(row["bin_upper"], row["n"]) for row in rows] == [(0.5, 4), (1.0, 1)]
 
 
 @pytest.mark.unit

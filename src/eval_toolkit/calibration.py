@@ -95,6 +95,9 @@ def reliability_curve(
 
     Returns a JSON-friendly dict with bin centers, observed positive rates,
     per-bin counts, and both equal-width and equal-mass ECE summaries.
+    Scores on an inner edge belong to the lower bin, including ties at
+    repeated quantiles. Counts include empty bins, while the two probability
+    arrays only contain occupied bins in order.
     Single-class slices are skipped with an explicit marker.
 
     Parameters
@@ -161,30 +164,21 @@ def reliability_curve(
             "n_positive": n_positive,
         }
 
-    prob_true, prob_pred = calibration_curve(
-        y_true_arr, y_score_arr, n_bins=n_bins, strategy=strategy
-    )
-
-    if strategy == "uniform":
-        bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
-    else:
-        bin_edges = np.quantile(y_score_arr, np.linspace(0.0, 1.0, n_bins + 1))
-    n_per_bin, _ = np.histogram(y_score_arr, bins=bin_edges)
-
-    ece_equal_mass = _ece_via_calibration_curve(y_true_arr, y_score_arr, n_bins, "quantile")
-    ece_equal_width = _ece_via_calibration_curve(y_true_arr, y_score_arr, n_bins, "uniform")
+    uniform = _reliability_bins(y_true_arr, y_score_arr, n_bins, "uniform")
+    quantile = _reliability_bins(y_true_arr, y_score_arr, n_bins, "quantile")
+    bins = uniform if strategy == "uniform" else quantile
 
     return {
         "n": n,
         "n_positive": n_positive,
         "n_bins": int(n_bins),
         "strategy": strategy,
-        "prob_true": [float(x) for x in prob_true],
-        "prob_pred": [float(x) for x in prob_pred],
-        "bin_edges": [float(x) for x in bin_edges],
-        "n_per_bin": [int(x) for x in n_per_bin],
-        "ece_equal_mass": float(ece_equal_mass),
-        "ece_equal_width": float(ece_equal_width),
+        "prob_true": bins.prob_true.tolist(),
+        "prob_pred": bins.prob_pred.tolist(),
+        "bin_edges": bins.edges.tolist(),
+        "n_per_bin": bins.counts.tolist(),
+        "ece_equal_mass": quantile.ece,
+        "ece_equal_width": uniform.ece,
     }
 
 
@@ -247,44 +241,49 @@ def reliability_diagram_data(
     bin_edges = np.asarray(rc["bin_edges"])
     n_per_bin = np.asarray(rc["n_per_bin"])
     rows: list[dict[str, float | int]] = []
-    for i in range(len(prob_true)):
-        lo = float(bin_edges[i])
-        hi = float(bin_edges[i + 1]) if i + 1 < len(bin_edges) else float(bin_edges[-1])
+    for i, mean, rate in zip(np.flatnonzero(n_per_bin), prob_pred, prob_true, strict=True):
         rows.append(
             {
-                "bin_lower": lo,
-                "bin_upper": hi,
-                "mean_pred": float(prob_pred[i]),
-                "frac_positive": float(prob_true[i]),
+                "bin_lower": float(bin_edges[i]),
+                "bin_upper": float(bin_edges[i + 1]),
+                "mean_pred": float(mean),
+                "frac_positive": float(rate),
                 "n": int(n_per_bin[i]),
             }
         )
     return rows
 
 
-def _ece_via_calibration_curve(
+@dataclass(frozen=True, slots=True)
+class _ReliabilityBins:
+    """All bin boundaries and counts, with means for occupied bins only."""
+
+    edges: np.ndarray
+    counts: np.ndarray
+    prob_true: np.ndarray
+    prob_pred: np.ndarray
+
+    @property
+    def ece(self) -> float:
+        weights = self.counts[self.counts > 0]
+        return float(np.average(np.abs(self.prob_true - self.prob_pred), weights=weights))
+
+
+def _reliability_bins(
     y_true: np.ndarray,
     y_score: np.ndarray,
     n_bins: int,
     strategy: Literal["uniform", "quantile"],
-) -> float:
-    """ECE computed via sklearn's ``calibration_curve`` (handles empty bins).
-
-    Used internally by :func:`reliability_curve`. For metric-only ECE in
-    bootstrap contexts, use ``eval_toolkit.metrics.expected_calibration_error``.
-    """
+) -> _ReliabilityBins:
+    """Match sklearn's calibration curve when recovering the omitted bin counts."""
     prob_true, prob_pred = calibration_curve(y_true, y_score, n_bins=n_bins, strategy=strategy)
-    if strategy == "uniform":
-        bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
-    else:
-        bin_edges = np.quantile(y_score, np.linspace(0.0, 1.0, n_bins + 1))
-    n_per_bin, _ = np.histogram(y_score, bins=bin_edges)
-    non_empty_mask = n_per_bin > 0
-    n_per_bin_nonempty = n_per_bin[non_empty_mask]
-    if len(n_per_bin_nonempty) != len(prob_true):
-        n_per_bin_nonempty = np.full(len(prob_true), len(y_score) / max(len(prob_true), 1))
-    weights = n_per_bin_nonempty / max(int(n_per_bin_nonempty.sum()), 1)
-    return float((weights * np.abs(prob_true - prob_pred)).sum())
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    if strategy == "quantile":
+        edges = np.percentile(y_score, edges * 100)
+    # sklearn puts a score equal to an inner edge in the lower bin.
+    bin_ids = np.searchsorted(edges[1:-1], y_score.ravel(), side="left")
+    counts = np.bincount(bin_ids, minlength=n_bins)
+    return _ReliabilityBins(edges, counts, prob_true, prob_pred)
 
 
 def maximum_calibration_error(
